@@ -18,6 +18,7 @@ OBJS = \
 	src/datatype/dsinterval.o \
 	src/datatype/compatible_oracle_precedence.o \
 	src/datatype/common_datatypes.o \
+	src/datatype/number.o \
 	src/datatype/raw_long.o \
 	src/datatype/binary_float.o \
 	src/datatype/binary_double.o \
@@ -46,14 +47,14 @@ OBJS = \
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA_built = ivorysql_ora--1.0.sql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
 
 install: install-data
 
 clean: cleansql
 
 # SQL(s) merge using perl
-$(DATA_built): gensql.pl
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
@@ -76,12 +77,18 @@ ORA_REGRESS = \
 	ora_datetime \
 	ora_interval \
 	ora_number \
+	ora_number_output \
 	ora_to_number_hex \
 	ora_binary_float \
 	ora_binary_double \
 	ora_nanvl \
+	ora_binary_float_format \
 	ora_raw_long \
 	ora_character_datatype_functions \
+	ora_regexp_like \
+	ora_regexp_instr \
+	ora_replace \
+	ora_minmax \
 	ora_substr \
 	ora_datetime_datatype_functions \
 	ora_misc_functions \
@@ -91,6 +98,7 @@ ORA_REGRESS = \
 	ora_sysview \
 	ora_arguments \
 	ora_like_operator \
+	ora_like_char \
 	ora_like_bigint \
 	ora_xml_functions \
 	dbms_utility \
@@ -129,3 +137,24 @@ ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
 endif
 
+# gensql.pl concatenates one <module>--<version>.sql file for every module
+# named in ivorysql_ora_merge_sqls, so those files are inputs of the
+# generated script as well.  Without them an incremental build keeps a stale
+# $(DATA_built) after a source edit and then installs an extension script
+# that does not match the sources; only a clean build hides the problem.
+# Declared here, after the includes above, so that $(srcdir) is available.
+ORA_SQL_VERSIONS = $(patsubst ivorysql_ora--%.sql,%,$(DATA_built))
+ORA_SQL_SRCS = $(foreach v,$(ORA_SQL_VERSIONS), \
+	$(wildcard $(addprefix $(srcdir)/, \
+		$(addsuffix --$(v).sql, \
+			$(shell cat $(srcdir)/ivorysql_ora_merge_sqls)))))
+
+# Adding or deleting a merged script modifies no existing file, so $(wildcard)
+# above would silently drop it from the prerequisites and leave the generated
+# script stale.  Depending on the module directories as well covers that case:
+# a directory's timestamp changes whenever an entry inside it is created or
+# removed, which makes the merge run again with the new set of inputs.
+ORA_SQL_DIRS = $(sort $(patsubst %/,%,$(dir $(addprefix $(srcdir)/, \
+	$(shell cat $(srcdir)/ivorysql_ora_merge_sqls)))))
+
+$(DATA_built): $(ORA_SQL_SRCS) $(ORA_SQL_DIRS)
